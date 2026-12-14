@@ -31,6 +31,11 @@ func _on_female_pressed() -> void:
 	_refresh()
 
 
+func _on_enter_pressed() -> void:
+	get_tree().set_meta("town_player_gender", _selected)
+	get_tree().change_scene_to_file("res://scenes/town.tscn")
+
+
 func _on_back_pressed() -> void:
 	_back()
 
@@ -40,6 +45,7 @@ func _back() -> void:
 
 
 func _refresh() -> void:
+	$Center/Column/EnterButton.disabled = _selected.is_empty()
 	_apply(_male_button, _selected == "male")
 	_apply(_female_button, _selected == "female")
 

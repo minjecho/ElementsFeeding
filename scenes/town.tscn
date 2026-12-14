@@ -1,0 +1,35 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/walk_room.gd" id="1_room"]
+
+[node name="Town" type="Node2D"]
+script = ExtResource("1_room")
+
+[node name="Player" type="Node2D" parent="."]
+
+[node name="Shadow" type="Polygon2D" parent="Player"]
+color = Color(0.08, 0.08, 0.12, 0.33)
+polygon = PackedVector2Array(-23, 0, -14, -5, 14, -5, 23, 0, 14, 5, -14, 5)
+
+[node name="Sprite" type="Sprite2D" parent="Player"]
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Title" type="Label" parent="HUD"]
+offset_left = 70.0
+offset_top = 32.0
+theme_override_font_sizes/font_size = 38
+
+[node name="Controls" type="Label" parent="HUD"]
+offset_left = 72.0
+offset_top = 82.0
+theme_override_font_sizes/font_size = 16
+
+[node name="Hint" type="Label" parent="HUD"]
+offset_left = 900.0
+offset_top = 223.0
+offset_right = 1260.0
+horizontal_alignment = 1
+theme_override_colors/font_outline_color = Color(0.1, 0.1, 0.15, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 20

@@ -175,6 +175,18 @@ custom_minimum_size = Vector2(0, 8)
 layout_mode = 2
 mouse_filter = 2
 
+[node name="EnterButton" type="Button" parent="Center/Column"]
+custom_minimum_size = Vector2(280, 52)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBox_normal")
+theme_override_styles/hover = SubResource("StyleBox_hover")
+theme_override_styles/pressed = SubResource("StyleBox_pressed")
+theme_override_styles/focus = SubResource("StyleBox_focus")
+disabled = true
+text = "마을 입장"
+
 [node name="BackButton" type="Button" parent="Center/Column"]
 custom_minimum_size = Vector2(280, 52)
 layout_mode = 2
@@ -193,3 +205,4 @@ text = "뒤로"
 [connection signal="pressed" from="Center/Column/Choices/MaleButton" to="." method="_on_male_pressed"]
 [connection signal="pressed" from="Center/Column/Choices/FemaleButton" to="." method="_on_female_pressed"]
 [connection signal="pressed" from="Center/Column/BackButton" to="." method="_on_back_pressed"]
+[connection signal="pressed" from="Center/Column/EnterButton" to="." method="_on_enter_pressed"]
