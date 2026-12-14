@@ -1,3 +1,49 @@
 {
-  "godotTools.lsp.headless": true
+  "godotTools.lsp.headless": true,
+  "files.eol": "\n",
+  "files.encoding": "utf8",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "files.exclude": {
+    "**/.godot": true
+  },
+  "files.watcherExclude": {
+    "**/.godot/**": true
+  },
+  "search.exclude": {
+    "**/.godot": true,
+    "**/*.import": true,
+    "**/*.uid": true
+  },
+  "explorer.fileNesting.enabled": true,
+  "explorer.fileNesting.expand": false,
+  "explorer.fileNesting.patterns": {
+    "*.gd": "${capture}.gd.uid",
+    "*.gdshader": "${capture}.gdshader.uid",
+    "*.png": "${capture}.png.import",
+    "*.jpg": "${capture}.jpg.import",
+    "*.jpeg": "${capture}.jpeg.import",
+    "*.webp": "${capture}.webp.import",
+    "*.svg": "${capture}.svg.import",
+    "*.ogg": "${capture}.ogg.import",
+    "*.wav": "${capture}.wav.import",
+    "*.mp3": "${capture}.mp3.import",
+    "*.ttf": "${capture}.ttf.import",
+    "*.otf": "${capture}.otf.import"
+  },
+  "[gdscript]": {
+    "editor.insertSpaces": false,
+    "editor.tabSize": 4
+  },
+  "[gdshader]": {
+    "editor.insertSpaces": false,
+    "editor.tabSize": 4
+  },
+  "[godot_resource]": {
+    "editor.insertSpaces": false,
+    "editor.tabSize": 4
+  },
+  "[markdown]": {
+    "files.trimTrailingWhitespace": false
+  }
 }

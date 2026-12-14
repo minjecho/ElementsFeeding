@@ -1,0 +1,49 @@
+# 기본 텍스트 파일 LF 정규화 (Godot 에디터 저장 방식과 일치)
+* text=auto eol=lf
+
+# Godot 텍스트 리소스 및 스크립트
+*.gd text eol=lf
+*.gdshader text eol=lf
+*.gdshaderinc text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.godot text eol=lf
+*.import text eol=lf
+*.uid text eol=lf
+*.cfg text eol=lf
+*.svg text eol=lf
+
+# Windows 스크립트
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 바이너리 에셋 (줄바꿈 변환 및 텍스트 diff 방지)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.bmp binary
+*.tga binary
+*.exr binary
+*.hdr binary
+*.ico binary
+*.ogg binary
+*.wav binary
+*.mp3 binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.glb binary
+*.fbx binary
+*.blend binary
+*.res binary
+*.scn binary
+*.mesh binary
+*.pck binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary

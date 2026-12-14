@@ -1,8 +1,38 @@
-# Godot 4
+# Godot 4+ 캐시 및 로컬 오버라이드
 .godot/
+/android/
+override.cfg
+export.cfg
+export_credentials.cfg
+
+# 임포트된 번역 파일
 *.translation
 
-# OS
+# Godot .NET / Mono (사용 시)
+.mono/
+data_*/
+mono_crash.*.json
+
+# 빌드 및 내보내기 산출물
+build/
+builds/
+export/
+exports/
+*.pck
+*.apk
+*.aab
+
+# 로그 및 임시 파일
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# OS 메타데이터
 .DS_Store
+.AppleDouble
+.LSOverride
 Thumbs.db
+ehthumbs.db
 desktop.ini
