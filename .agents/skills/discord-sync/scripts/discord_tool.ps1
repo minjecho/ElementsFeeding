@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("help", "check", "channels", "sync", "send")]
+    [ValidateSet("help", "check", "channels", "sync", "send", "archive")]
     [string]$Action = "help",
     [string]$ConfigPath = ".discord.local.json",
     [string]$GuildId = "",
@@ -8,6 +8,8 @@ param(
     [ValidateRange(1, 100)]
     [int]$Limit = 50,
     [string]$After = "",
+    [string]$Since = "",
+    [string]$Until = "",
     [string]$OutputDir = "docs/discord",
     [string]$Message = "",
     [string]$MessageFile = "",
@@ -43,6 +45,7 @@ Actions:
   check     Verify bot token and list connected Discord servers.
   channels  List text, announcement, forum channels and active threads.
   sync      Download messages and attachments into OutputDir (with .gdignore).
+  archive   Archive all channels & threads in a KST date range to Markdown files.
   send      Send a message (auto-chunked) and/or attach a local file.
 
 Examples:
@@ -50,6 +53,7 @@ Examples:
   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action channels
   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action sync -ChannelName "planning" -Limit 50
   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action sync -ChannelId "123456789012345678" -After "987654321098765432"
+  powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action archive -Since "2026-12-24" -Until "2026-12-26" -OutputDir "docs/discord/2026-12-24_2026-12-26"
   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action send -ChannelName "planning" -MessageFile "docs/discord/outbox.md"
   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action send -ChannelName "planning" -Message "Summary attached" -AttachFile "image/sample.png"
 
@@ -88,6 +92,50 @@ function Sanitize-FileName {
         return "item"
     }
     return $cleaned
+}
+
+function Get-UniqueAttachmentFileName {
+    param(
+        [string]$MessageId,
+        [string]$OriginalName,
+        [hashtable]$SeenNames
+    )
+    $sanitized = Sanitize-FileName -Name $OriginalName
+    $key = $sanitized.ToLowerInvariant()
+    if (-not $SeenNames.ContainsKey($key)) {
+        $SeenNames[$key] = 1
+        return "${MessageId}_$sanitized"
+    }
+    $SeenNames[$key] = [int]$SeenNames[$key] + 1
+    $idx = $SeenNames[$key]
+    $ext = [System.IO.Path]::GetExtension($sanitized)
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($sanitized)
+    if ([string]::IsNullOrEmpty($base)) {
+        $base = "file"
+    }
+    return "${MessageId}_${base}_${idx}${ext}"
+}
+
+function Test-IsImageFileName {
+    param([string]$Name)
+    $ext = ([System.IO.Path]::GetExtension($Name)).ToLowerInvariant()
+    return ($ext -in ".png", ".jpg", ".jpeg", ".webp", ".gif")
+}
+
+function Parse-KstTimestamp {
+    param([string]$IsoTimestamp)
+    return [DateTimeOffset]::Parse($IsoTimestamp, [System.Globalization.CultureInfo]::InvariantCulture).ToOffset([TimeSpan]::FromHours(9))
+}
+
+function Ensure-GdIgnore {
+    param([string]$DirPath)
+    if (-not (Test-Path -LiteralPath $DirPath)) {
+        New-Item -ItemType Directory -Path $DirPath -Force | Out-Null
+    }
+    $gdignorePath = Join-Path $DirPath ".gdignore"
+    if (-not (Test-Path -LiteralPath $gdignorePath)) {
+        Write-Utf8LfFile -Path $gdignorePath -Content ""
+    }
 }
 
 function Get-DiscordConfig {
@@ -561,9 +609,10 @@ try {
                     }
 
                     $savedAttachments = New-Object System.Collections.Generic.List[object]
+                    $seenNames = @{}
                     foreach ($att in $attList) {
                         $origName = if ($att.filename) { [string]$att.filename } else { "file" }
-                        $safeName = "${mid}_$(Sanitize-FileName -Name $origName)"
+                        $safeName = Get-UniqueAttachmentFileName -MessageId $mid -OriginalName $origName -SeenNames $seenNames
                         $localPath = Join-Path $attachDir $safeName
                         $relPath = "attachments/$safeName"
                         $savedFlag = $false
@@ -671,6 +720,350 @@ try {
             if ($nonBotCount -gt 0 -and $emptyNonBotCount -eq $nonBotCount) {
                 Write-Host "WARNING: Message contents came back empty. Enable 'Message Content Intent' in Discord Developer Portal -> Bot -> Privileged Gateway Intents."
             }
+        }
+
+        "archive" {
+            if ([string]::IsNullOrWhiteSpace($Since)) {
+                throw "archive action requires -Since in YYYY-MM-DD format (e.g. -Since '2026-12-24')."
+            }
+            $sinceStr = $Since.Trim()
+            $untilStr = if ([string]::IsNullOrWhiteSpace($Until)) { $sinceStr } else { $Until.Trim() }
+            $sinceDto = [DateTimeOffset]::Parse("${sinceStr}T00:00:00+09:00", [System.Globalization.CultureInfo]::InvariantCulture)
+            $untilExclusiveDto = ([DateTimeOffset]::Parse("${untilStr}T00:00:00+09:00", [System.Globalization.CultureInfo]::InvariantCulture)).AddDays(1)
+            if ($untilExclusiveDto -le $sinceDto) {
+                throw "Invalid date range: -Until ($untilStr) must be on or after -Since ($sinceStr)."
+            }
+
+            $gid = Resolve-GuildId -Client $client -ExplicitGuildId $GuildId -ConfigGuildId $config.GuildId
+            $listing = Get-GuildChannelsAndThreads -Client $client -ResolvedGuildId $gid
+            $baseChannels = @($listing.Channels | Where-Object { $_.type -in 0, 5, 15 } | Sort-Object position, name)
+
+            $targetMap = @{}
+            $targets = New-Object System.Collections.Generic.List[object]
+            foreach ($ch in $baseChannels) {
+                $cid = [string]$ch.id
+                if ($ch.type -in 0, 5 -and -not $targetMap.ContainsKey($cid)) {
+                    $targetMap[$cid] = $true
+                    $targets.Add($ch)
+                }
+            }
+            foreach ($th in $listing.Threads) {
+                $tid = [string]$th.id
+                if ($th.type -in 10, 11, 12 -and -not $targetMap.ContainsKey($tid)) {
+                    $targetMap[$tid] = $true
+                    $targets.Add($th)
+                }
+            }
+            foreach ($ch in $baseChannels) {
+                try {
+                    $archResp = Invoke-DiscordApi -Client $client -Method "GET" -Path "/channels/$($ch.id)/threads/archived/public"
+                    if ($archResp -and $archResp.threads) {
+                        foreach ($th in $archResp.threads) {
+                            $tid = [string]$th.id
+                            if ($th.type -in 10, 11, 12 -and -not $targetMap.ContainsKey($tid)) {
+                                $targetMap[$tid] = $true
+                                $targets.Add($th)
+                            }
+                        }
+                    }
+                } catch {
+                    # Ignore if bot lacks permission or channel has no public archived threads
+                }
+            }
+
+            $outRoot = Resolve-FullPath -Path $OutputDir
+            Ensure-GdIgnore -DirPath (Resolve-FullPath -Path "docs/discord")
+            Ensure-GdIgnore -DirPath $outRoot
+
+            $dlClient = New-Object System.Net.Http.HttpClient
+            $dlClient.Timeout = [TimeSpan]::FromSeconds(60)
+            $dlClient.DefaultRequestHeaders.Add("User-Agent", $Script:UserAgent)
+
+            $totalMessages = 0
+            $totalAttachments = 0
+            $channelSummaries = New-Object System.Collections.Generic.List[object]
+            $archiveRecords = New-Object System.Collections.Generic.List[object]
+            $usedMdNames = @{}
+
+            try {
+                foreach ($ch in $targets) {
+                    $cid = [string]$ch.id
+                    $cname = if ($ch.name) { [string]$ch.name } else { $cid }
+                    $typeName = Get-ChannelTypeName -Type ([int]$ch.type)
+                    $safeName = Sanitize-FileName -Name $cname
+                    $safeKey = $safeName.ToLowerInvariant()
+                    if ($usedMdNames.ContainsKey($safeKey)) {
+                        $safeName = "${safeName}_$cid"
+                    } else {
+                        $usedMdNames[$safeKey] = $true
+                    }
+
+                    $collected = New-Object System.Collections.Generic.List[object]
+                    $beforeId = ""
+                    $pageCount = 0
+                    $maxPages = 10
+                    $fetchFailed = $false
+
+                    while ($pageCount -lt $maxPages) {
+                        $pageCount++
+                        $query = "/channels/$cid/messages?limit=100"
+                        if ($beforeId) {
+                            $query += "&before=$beforeId"
+                        }
+                        try {
+                            $page = @(Invoke-DiscordApi -Client $client -Method "GET" -Path $query)
+                        } catch {
+                            Write-Host "WARNING: Skipping #$cname ($cid): $($_.Exception.Message)"
+                            $fetchFailed = $true
+                            break
+                        }
+                        if ($page.Count -eq 0) {
+                            break
+                        }
+                        $sortedPage = @($page | Sort-Object { [uint64]$_.id })
+                        foreach ($m in $sortedPage) {
+                            $kst = Parse-KstTimestamp -IsoTimestamp ([string]$m.timestamp)
+                            if ($kst -ge $sinceDto -and $kst -lt $untilExclusiveDto) {
+                                $collected.Add($m)
+                            }
+                        }
+                        $oldestInPage = $sortedPage[0]
+                        $oldestKst = Parse-KstTimestamp -IsoTimestamp ([string]$oldestInPage.timestamp)
+                        if ($page.Count -lt 100 -or $oldestKst -lt $sinceDto) {
+                            break
+                        }
+                        $beforeId = [string]$oldestInPage.id
+                    }
+
+                    if ($fetchFailed) {
+                        $channelSummaries.Add([PSCustomObject]@{
+                            id          = $cid
+                            name        = $cname
+                            type        = $typeName
+                            messages    = 0
+                            attachments = 0
+                            md_file     = ""
+                            status      = "error"
+                        })
+                        continue
+                    }
+
+                    $filtered = @($collected.ToArray() | Sort-Object { [uint64]$_.id })
+                    if ($filtered.Count -eq 0) {
+                        $channelSummaries.Add([PSCustomObject]@{
+                            id          = $cid
+                            name        = $cname
+                            type        = $typeName
+                            messages    = 0
+                            attachments = 0
+                            md_file     = ""
+                            status      = "empty"
+                        })
+                        continue
+                    }
+
+                    $chAttachCount = 0
+                    $chAttachDir = Join-Path (Join-Path $outRoot "attachments") $safeName
+                    $md = New-Object System.Text.StringBuilder
+                    $null = $md.AppendLine("# #$cname")
+                    $null = $md.AppendLine("")
+                    $null = $md.AppendLine("- Channel ID: ``$cid``")
+                    $null = $md.AppendLine("- Type: ``$typeName``")
+                    $null = $md.AppendLine("- Period (KST): ``$sinceStr ~ $untilStr``")
+                    $null = $md.AppendLine("- Messages: $($filtered.Count)")
+                    $null = $md.AppendLine("")
+
+                    $currentDate = ""
+                    $chRecords = New-Object System.Collections.Generic.List[object]
+                    $nonBotCount = 0
+                    $emptyNonBotCount = 0
+
+                    foreach ($m in $filtered) {
+                        $mid = [string]$m.id
+                        $kst = Parse-KstTimestamp -IsoTimestamp ([string]$m.timestamp)
+                        $dateKey = $kst.ToString("yyyy-MM-dd")
+                        $timeStr = $kst.ToString("HH:mm:ss")
+                        if ($dateKey -ne $currentDate) {
+                            $currentDate = $dateKey
+                            $null = $md.AppendLine("## $dateKey")
+                            $null = $md.AppendLine("")
+                        }
+
+                        $authorName = if ($m.author -and $m.author.global_name) {
+                            [string]$m.author.global_name
+                        } elseif ($m.author -and $m.author.username) {
+                            [string]$m.author.username
+                        } else {
+                            "unknown"
+                        }
+                        $isBot = [bool]($m.author -and $m.author.bot)
+                        $content = if ($null -ne $m.content) { [string]$m.content } else { "" }
+                        $attList = if ($m.attachments) { @($m.attachments) } else { @() }
+                        $embedList = if ($m.embeds) { @($m.embeds) } else { @() }
+
+                        if (-not $isBot) {
+                            $nonBotCount++
+                            if ([string]::IsNullOrWhiteSpace($content) -and $attList.Count -eq 0 -and $embedList.Count -eq 0) {
+                                $emptyNonBotCount++
+                            }
+                        }
+
+                        $savedAttachments = New-Object System.Collections.Generic.List[object]
+                        $seenNames = @{}
+                        foreach ($att in $attList) {
+                            $origName = if ($att.filename) { [string]$att.filename } else { "file" }
+                            $safeFile = Get-UniqueAttachmentFileName -MessageId $mid -OriginalName $origName -SeenNames $seenNames
+                            $relPath = "attachments/$safeName/$safeFile"
+                            $savedFlag = $false
+
+                            if (-not $NoAttachments -and $att.url) {
+                                if (-not (Test-Path -LiteralPath $chAttachDir)) {
+                                    New-Item -ItemType Directory -Path $chAttachDir -Force | Out-Null
+                                }
+                                $localPath = Join-Path $chAttachDir $safeFile
+                                if ($Force -or -not (Test-Path -LiteralPath $localPath)) {
+                                    try {
+                                        $bytes = $dlClient.GetByteArrayAsync([string]$att.url).GetAwaiter().GetResult()
+                                        [System.IO.File]::WriteAllBytes($localPath, $bytes)
+                                        $chAttachCount++
+                                        $totalAttachments++
+                                        $savedFlag = $true
+                                    } catch {
+                                        Write-Host "WARNING: Failed to download '$origName' ($mid): $($_.Exception.Message)"
+                                    }
+                                } else {
+                                    $chAttachCount++
+                                    $totalAttachments++
+                                    $savedFlag = $true
+                                }
+                            }
+
+                            $savedAttachments.Add([PSCustomObject]@{
+                                id           = [string]$att.id
+                                filename     = $origName
+                                content_type = [string]$att.content_type
+                                size         = $att.size
+                                url          = [string]$att.url
+                                saved_path   = if ($savedFlag) { $relPath } else { "" }
+                            })
+                        }
+
+                        $embedRecords = New-Object System.Collections.Generic.List[object]
+                        foreach ($em in $embedList) {
+                            $embedRecords.Add([PSCustomObject]@{
+                                title       = if ($em.title) { [string]$em.title } else { "" }
+                                description = if ($em.description) { [string]$em.description } else { "" }
+                                url         = if ($em.url) { [string]$em.url } else { "" }
+                            })
+                        }
+
+                        $botTag = if ($isBot) { " [BOT]" } else { "" }
+                        $null = $md.AppendLine("### $timeStr - $authorName$botTag")
+                        $null = $md.AppendLine("- Message ID: ``$mid``")
+                        if (-not [string]::IsNullOrWhiteSpace($content)) {
+                            $null = $md.AppendLine("")
+                            $null = $md.AppendLine(($content -replace "\r\n", "`n"))
+                        }
+                        if ($embedRecords.Count -gt 0) {
+                            $null = $md.AppendLine("")
+                            $null = $md.AppendLine("**Embeds**")
+                            foreach ($er in $embedRecords) {
+                                $titleLine = if ($er.title) { "**$($er.title)**" } else { "(embed)" }
+                                if ($er.url) { $titleLine += " ($($er.url))" }
+                                $null = $md.AppendLine("- $titleLine")
+                                if ($er.description) {
+                                    $null = $md.AppendLine("  $($er.description -replace '\r?\n', ' ')")
+                                }
+                            }
+                        }
+                        if ($savedAttachments.Count -gt 0) {
+                            $null = $md.AppendLine("")
+                            $null = $md.AppendLine("**Attachments**")
+                            foreach ($sa in $savedAttachments) {
+                                if ($sa.saved_path) {
+                                    if (Test-IsImageFileName -Name $sa.filename) {
+                                        $null = $md.AppendLine("- [$($sa.filename)](./$($sa.saved_path))")
+                                        $null = $md.AppendLine("  ![$($sa.filename)](./$($sa.saved_path))")
+                                    } else {
+                                        $null = $md.AppendLine("- [$($sa.filename)](./$($sa.saved_path))")
+                                    }
+                                } else {
+                                    $null = $md.AppendLine("- $($sa.filename) ($($sa.url))")
+                                }
+                            }
+                        }
+                        $null = $md.AppendLine("")
+                        $null = $md.AppendLine("---")
+                        $null = $md.AppendLine("")
+
+                        $chRecords.Add([PSCustomObject]@{
+                            id            = $mid
+                            timestamp_kst = $kst.ToString("yyyy-MM-ddTHH:mm:ss+09:00")
+                            author        = $authorName
+                            is_bot        = $isBot
+                            content       = $content
+                            attachments   = $savedAttachments.ToArray()
+                            embeds        = $embedRecords.ToArray()
+                        })
+                    }
+
+                    $mdFileName = "$safeName.md"
+                    $mdFilePath = Join-Path $outRoot $mdFileName
+                    Write-Utf8LfFile -Path $mdFilePath -Content $md.ToString()
+
+                    $totalMessages += $filtered.Count
+                    $channelSummaries.Add([PSCustomObject]@{
+                        id          = $cid
+                        name        = $cname
+                        type        = $typeName
+                        messages    = $filtered.Count
+                        attachments = $chAttachCount
+                        md_file     = $mdFileName
+                        status      = "ok"
+                    })
+                    $archiveRecords.Add([PSCustomObject]@{
+                        channel_id   = $cid
+                        channel_name = $cname
+                        type         = $typeName
+                        messages     = $chRecords.ToArray()
+                    })
+
+                    if ($nonBotCount -gt 0 -and $emptyNonBotCount -eq $nonBotCount) {
+                        Write-Host "WARNING: #$cname message contents came back empty. Enable 'Message Content Intent' in Discord Developer Portal -> Bot."
+                    }
+                }
+            } finally {
+                $dlClient.Dispose()
+            }
+
+            $readme = New-Object System.Text.StringBuilder
+            $null = $readme.AppendLine("# Discord Archive ($sinceStr ~ $untilStr KST)")
+            $null = $readme.AppendLine("")
+            $null = $readme.AppendLine("- Guild ID: ``$gid``")
+            $null = $readme.AppendLine("- Archived At (KST): ``$([DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('yyyy-MM-ddTHH:mm:ss+09:00'))``")
+            $null = $readme.AppendLine("- Total Channels/Threads Checked: $($channelSummaries.Count)")
+            $null = $readme.AppendLine("- Total Messages: $totalMessages")
+            $null = $readme.AppendLine("- Total Attachments Saved: $totalAttachments")
+            $null = $readme.AppendLine("")
+            $null = $readme.AppendLine("| Channel | Type | Messages | Attachments | File |")
+            $null = $readme.AppendLine("| --- | --- | ---: | ---: | --- |")
+            foreach ($cs in $channelSummaries) {
+                $fileCol = if ($cs.md_file) { "[$($cs.md_file)](./$($cs.md_file))" } elseif ($cs.status -eq "error") { "(access error)" } else { "(0 messages)" }
+                $null = $readme.AppendLine("| #$($cs.name) | $($cs.type) | $($cs.messages) | $($cs.attachments) | $fileCol |")
+            }
+
+            $readmePath = Join-Path $outRoot "README.md"
+            $archiveJsonPath = Join-Path $outRoot "archive.json"
+            Write-Utf8LfFile -Path $readmePath -Content $readme.ToString()
+            Write-Utf8LfFile -Path $archiveJsonPath -Content (ConvertTo-Json -InputObject @($archiveRecords.ToArray()) -Depth 9)
+
+            Write-Host "ARCHIVE COMPLETE"
+            Write-Host "  period_kst: $sinceStr ~ $untilStr"
+            Write-Host "  channels_checked: $($channelSummaries.Count)"
+            Write-Host "  total_messages: $totalMessages"
+            Write-Host "  total_attachments: $totalAttachments"
+            Write-Host "  readme_path: $readmePath"
+            Write-Host "  json_path: $archiveJsonPath"
         }
 
         "send" {

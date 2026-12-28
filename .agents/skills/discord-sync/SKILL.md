@@ -40,6 +40,10 @@ Run these commands from the workspace root. Since Discord API requests require n
   - Optional: `-ChannelId "<id>"`, `-After "<last_message_id>"`, `-NoAttachments`, `-Force`
   - Automatically creates `docs/discord/.gdignore` so Godot 4 does not auto-import raw Discord attachments.
 
+- **Archive all channels & threads for a KST date range (Markdown + attachments)**:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action archive -Since "2026-12-24" -Until "2026-12-26" -OutputDir "docs/discord/2026-12-24_2026-12-26"`
+  - Saves one `<channel>.md` per active channel/thread (grouped by KST date), `README.md` index, `archive.json`, and deduplicated attachments in `attachments/<channel>/`.
+
 - **Send a message (auto-chunked at 1900 chars, code-block safe)**:
   - Short message:
     `powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/discord-sync/scripts/discord_tool.ps1 -Action send -ChannelName "<channel>" -Message "text"`
