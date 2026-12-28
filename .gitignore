@@ -36,3 +36,7 @@ exports/
 Thumbs.db
 ehthumbs.db
 desktop.ini
+
+# Discord 연동 로컬 설정 및 동기화 캐시
+.discord.local.json
+docs/discord/
